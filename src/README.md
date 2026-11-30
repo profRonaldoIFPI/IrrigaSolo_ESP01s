@@ -14,8 +14,9 @@ Este diretório contém os arquivos de implementação (`.cpp`) do firmware Irri
 | [relogioNtp.cpp](relogioNtp.cpp) | Sincronização NTP e formatação de data/hora (RF1.2). |
 | [agendador.cpp](agendador.cpp) | Motor de agendamento, proteção térmica fracionada da solenoide, controle manual com desacoplamento assíncrono (ADR-015) e proteção anti-ruído no GPIO 0 (ADR-005, ADR-011, ADR-012). |
 | [servidorWeb.cpp](servidorWeb.cpp) | Servidor HTTP com endpoints RESTful, OTA `/update` e páginas servidas via PROGMEM (ADR-002, ADR-009). |
-| [clienteMqtt.cpp](clienteMqtt.cpp) | Publicação de telemetria, tópicos dedicados de reboot e agendamentos, e recepção assíncrona de comandos (ADR-010, ADR-012). |
-| [autovigilancia.cpp](autovigilancia.cpp) | Watchdog de heap, auto-recuperação do rádio Wi-Fi, motivo de reset e reset preventivo de 24h. |
+| [clienteMqtt.cpp](clienteMqtt.cpp) | Publicação de telemetria, tópicos dedicados de reboot, agendamentos e logs, e recepção assíncrona de comandos (ADR-010, ADR-012, ADR-016). |
+| [autovigilancia.cpp](autovigilancia.cpp) | Watchdog de heap, auto-recuperação do rádio Wi-Fi, motivo detalhado de reset e reset preventivo de 24h. |
+| [registradorLog.cpp](registradorLog.cpp) | Persistência rotativa de logs em `/eventos.log` e `/eventos.old` (4 KB cada), rate-limit de Flash e streaming HTTP sem alocação de Heap (ADR-016). |
 
 ## Dependências / Relações
 

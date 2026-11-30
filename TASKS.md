@@ -220,10 +220,10 @@ Cada etapa concluída recebe um commit isolado conforme o padrão do projeto.
 - [x] Comitar a Etapa 33
 
 ## Etapa 34 — Módulo de Registro de Logs Persistente com Rotação (`registradorLog`)
-- [ ] Declarar constantes de log e limites térmicos em `include/pinosHardware.h`
-- [ ] Criar `include/registradorLog.h` e `src/registradorLog.cpp` (rotação de 4KB no LittleFS, rate-limit e streaming HTTP/MQTT)
-- [ ] Atualizar `include/README.md` e `src/README.md` documentando o módulo de logs
-- [ ] Validar compilação e comitar a Etapa 34
+- [x] Declarar constantes de log e limites térmicos em `include/pinosHardware.h`
+- [x] Criar `include/registradorLog.h` e `src/registradorLog.cpp` (rotação de 4KB no LittleFS, rate-limit e streaming HTTP/MQTT)
+- [x] Atualizar `include/README.md` e `src/README.md` documentando o módulo de logs
+- [x] Validar compilação e comitar a Etapa 34
 
 ## Etapa 35 — Blindagem Térmica Física do Relé e Correção do Controle Manual (`agendador` e `main`)
 - [ ] Desacoplar o temporizador manual de 10 min de `irrigacaoConfiguradaComSucesso` e impedir reset do timer com válvula já ligada

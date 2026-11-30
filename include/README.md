@@ -15,8 +15,9 @@ Este diretório contém os arquivos de cabeçalho (`.h`) com declarações de fu
 | [relogioNtp.h](relogioNtp.h) | Interface do módulo de sincronização NTP. |
 | [agendador.h](agendador.h) | Interface do motor de agendamento (Scheduler), desacoplamento assíncrono do relé (ADR-015) e proteção anti-ruído no GPIO 0. |
 | [servidorWeb.h](servidorWeb.h) | Interface do servidor web embarcado (HTTP REST e OTA). |
-| [clienteMqtt.h](clienteMqtt.h) | Interface de publicação e callback do cliente MQTT (telemetria, reboot e agendamentos). |
+| [clienteMqtt.h](clienteMqtt.h) | Interface de publicação e callback do cliente MQTT (telemetria, reboot, agendamentos e logs). |
 | [autovigilancia.h](autovigilancia.h) | Interface do watchdog de heap, rádio Wi-Fi, motivo de reset e reset diário de 24h. |
+| [registradorLog.h](registradorLog.h) | Interface do registrador de logs persistentes com rotação no LittleFS, streaming HTTP e hook MQTT (ADR-016). |
 | [templates/](templates/) | Código-fonte das páginas HTML e templates compartilhados (`html2c.py`). |
 
 ## Dependências / Relações
