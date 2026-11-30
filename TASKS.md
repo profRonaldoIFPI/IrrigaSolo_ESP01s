@@ -233,11 +233,11 @@ Cada etapa concluída recebe um commit isolado conforme o padrão do projeto.
 - [x] Validar compilação e comitar a Etapa 35
 
 ## Etapa 36 — Resiliência Não-Bloqueante do NTP, Autovigilância e MQTT (`relogioNtp`, `autovigilancia`, `clienteMqtt`, `redeWifi`)
-- [ ] Implementar backoff não-bloqueante de 60s em falhas do NTP e expor `relogioNtpSincronizado()` e carimbo de data/hora compacto
-- [ ] Capturar detalhes de `ESP.getResetInfoPtr()`, corrigir monitor de desconexão em `WIFI_AP_STA` e desligar relé antes de qualquer reboot em `src/autovigilancia.cpp`
-- [ ] Publicar logs em `<mqttPubTopic>/log`, bloquear `REBOOT` retido pós-conexão, validar duração e desligar relé no `REBOOT` MQTT em `src/clienteMqtt.cpp`
-- [ ] Registrar eventos de queda/restauração Wi-Fi em `src/redeWifi.cpp` com controle de frequência
-- [ ] Validar compilação e comitar a Etapa 36
+- [x] Implementar backoff não-bloqueante de 60s em falhas do NTP e expor `relogioNtpSincronizado()` e carimbo de data/hora compacto
+- [x] Capturar detalhes de `ESP.getResetInfoPtr()`, corrigir monitor de desconexão em `WIFI_AP_STA` e desligar relé antes de qualquer reboot em `src/autovigilancia.cpp`
+- [x] Publicar logs em `<mqttPubTopic>/log`, bloquear `REBOOT` retido pós-conexão, validar duração e desligar relé no `REBOOT` MQTT em `src/clienteMqtt.cpp`
+- [x] Registrar eventos de queda/restauração Wi-Fi em `src/redeWifi.cpp` com controle de frequência
+- [x] Validar compilação e comitar a Etapa 36
 
 ## Etapa 37 — Interface Web e Endpoints de Visualização/Limpeza de Logs (`servidorWeb` e `templates`)
 - [ ] Criar `include/templates/logs.html` e adicionar atalho de navegação em `include/templates/index.html`

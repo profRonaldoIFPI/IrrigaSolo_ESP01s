@@ -10,6 +10,7 @@
  */
 
 #include "redeWifi.h"
+#include "registradorLog.h"
 #include <ESP8266WiFi.h>
 
 // ---------------------------------------------------------------------------
@@ -147,6 +148,7 @@ void verificarConexaoWifi() {
                 Serial.println();
                 Serial.print(F("[INFO] Auto-recuperação STA bem-sucedida! Reconectado à rede. IP: "));
                 Serial.println(WiFi.localIP().toString());
+                registrarEventoLog(NIVEL_LOG_INFO, "WIFI", "Conexao Wi-Fi STA restaurada automaticamente.", true);
                 return;
             }
 
@@ -163,7 +165,10 @@ void verificarConexaoWifi() {
 
     // 2. Em modo STA normal, se a conexão for perdida (ex: roteador reiniciou)
     if (WiFi.status() != WL_CONNECTED) {
-        Serial.println(F("[WARN] Conexão STA perdida (roteador reiniciando). Ativando modo dual AP/STA de auto-recuperação (RF2.3, ADR-013)."));
+        registrarEventoLog(NIVEL_LOG_AVISO,
+                           "WIFI",
+                           "Conexao STA perdida. Ativando modo dual AP/STA de recuperacao.",
+                           true);
 
         // Ativar AP de emergência sem interromper agendamentos em memória
         iniciarModoAp();
@@ -173,6 +178,10 @@ void verificarConexaoWifi() {
 
 bool estaConectadoSta() {
     return !modoApAtivo && (WiFi.status() == WL_CONNECTED);
+}
+
+bool possuiSsidStaConfigurado() {
+    return strlen(configRedeLocal.ssidSta) > 0;
 }
 
 String obterIpAtual() {

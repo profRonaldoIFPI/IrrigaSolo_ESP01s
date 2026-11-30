@@ -371,6 +371,11 @@ void obterProximaIrrigacao(const ConfiguracaoIrrigacao& config,
                            int minutoAtual,
                            char* buffer,
                            size_t maxLen) {
+    if (minutoAtual < 0) {
+        strlcpy(buffer, "--:--", maxLen);
+        return;
+    }
+
     int menorDiferenca = 9999;
     const SessaoIrrigacao* proximaSessao = nullptr;
 
@@ -405,6 +410,11 @@ void obterUltimaIrrigacao(const ConfiguracaoIrrigacao& config,
                           size_t maxLen) {
     if (strcmp(horarioUltimaIrrigacaoRam, "--:--") != 0) {
         strlcpy(buffer, horarioUltimaIrrigacaoRam, maxLen);
+        return;
+    }
+
+    if (minutoAtual < 0) {
+        strlcpy(buffer, "--:--", maxLen);
         return;
     }
 

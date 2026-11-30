@@ -47,6 +47,13 @@ void verificarConexaoWifi();
 bool estaConectadoSta();
 
 /**
+ * Retorna true se existe um SSID de estação (STA) configurado em memória.
+ * Utilizado pelo módulo de autovigilância para monitorar quedas prolongadas
+ * mesmo quando o fallback WIFI_AP_STA estiver ativo (ADR-013, ADR-017).
+ */
+bool possuiSsidStaConfigurado();
+
+/**
  * Retorna o endereço IP atual do dispositivo.
  * Em modo STA, retorna o IP atribuído pelo roteador.
  * Em modo AP, retorna o IP do gateway (tipicamente 192.168.4.1).

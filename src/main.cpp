@@ -129,7 +129,7 @@ void loop() {
     if (agora - ultimaAvaliacaoMs >= INTERVALO_AVALIACAO_MS) {
         ultimaAvaliacaoMs = agora;
         int minutoAtual = obterMinutosDesdeMeiaNoite();
-        avaliarAgendamentos(configIrrigacao, minutoAtual);
+        avaliarAgendamentos(configIrrigacao, minutoAtual, relogioNtpSincronizado());
     }
 
     // 9. Publicação periódica de telemetria MQTT (intervalo mínimo seguro de 1s — RF5.1)

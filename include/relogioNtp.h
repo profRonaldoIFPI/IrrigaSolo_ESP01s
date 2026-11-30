@@ -1,59 +1,53 @@
 #pragma once
 
 /**
- * relogioNtp.h — Interface do Módulo de Sincronização NTP
+ * relogioNtp.h — Interface do Módulo de Sincronização NTP Resiliente
  *
- * Gerencia o relógio do sistema sincronizado via NTP.
- * Fornece funções para obter hora, data e conversão para "minutos
- * desde meia-noite" (usado pelo Scheduler no ADR-005).
+ * Gerencia o relógio do sistema sincronizado via NTP sem bloquear o Super Loop
+ * quando o roteador ou a internet estiverem indisponíveis (RF1.2, RF1.3, ADR-017).
  *
- * Em caso de falha de rede, o relógio local interno mantém a
- * contagem de tempo baseada no último sync bem-sucedido (RF1.2).
- *
- * Requisitos atendidos: RF1.2, ADR-004 (campos NTP).
+ * Idioma: Português
+ * Convenção: camelCase para funções e variáveis.
  */
 
 #include "estruturas.h"
 
 /**
- * Inicializa o cliente NTP com os parâmetros da configuração de rede.
- *
- * Configura o servidor NTP, fuso horário e intervalo de sincronização
- * conforme os valores carregados do /network.json (ADR-004).
- *
- * @param configRede Referência constante com as configurações de NTP.
+ * Inicializa o cliente NTP com os parâmetros da configuração de rede (/network.json).
+ * Realiza tentativa inicial apenas se houver conexão Wi-Fi STA ativa.
  */
 void inicializarNtp(const ConfiguracaoRede& configRede);
 
 /**
- * Atualiza o relógio NTP.
- *
- * Deve ser chamada no loop() principal. O NTPClient gerencia
- * internamente o intervalo de resincronização. Em caso de falha
- * de rede, o relógio local continua operando (RF1.2).
+ * Atualiza o relógio NTP de forma resiliente no Super Loop.
+ * Em caso de falha de internet, aplica backoff não-bloqueante de 60 segundos
+ * (INTERVALO_RETRY_NTP_FALHA_MS) para jamais travar o controle do relé ou HTTP.
  */
 void atualizarNtp();
 
 /**
- * Retorna a hora atual formatada como "HH:MM:SS".
- * Inline para eliminar overhead no loop de atualização da UI.
+ * Retorna true se o relógio já obteve ao menos uma sincronização NTP válida desde o boot.
+ * Usado para inibir disparos automáticos em horários fictícios pós-queda de energia (RF1.3).
+ */
+bool relogioNtpSincronizado();
+
+/**
+ * Escreve um carimbo compacto "DD/MM HH:MM:SS" (ou "--/-- --:--:--" se não sincronizado)
+ * diretamente em um buffer estático, sem alocação dinâmica na Heap (ADR-016).
+ */
+void obterCarimboDataHoraCompacto(char* buffer, size_t tamanhoMax);
+
+/**
+ * Retorna a hora atual formatada como "HH:MM:SS" (ou "--:--:--" antes do primeiro sync).
  */
 String obterHoraFormatada();
 
 /**
- * Retorna a data atual formatada para exibição no dashboard.
- * Ex: "05 de Junho de 2026".
+ * Retorna a data atual formatada para exibição no painel web.
  */
 String obterDataFormatada();
 
 /**
  * Converte o horário atual em minutos desde meia-noite (0–1439).
- *
- * Usado pelo motor de agendamento (ADR-005) para comparação eficiente
- * com os horários das sessões de irrigação, evitando parsing de strings.
- *
- * Exemplo: 06:30 → 390 minutos.
- *
- * @return Valor inteiro de 0 a 1439 representando o minuto atual do dia.
  */
 int obterMinutosDesdeMeiaNoite();

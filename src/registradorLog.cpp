@@ -114,12 +114,9 @@ void registrarEventoLog(NivelLog nivel,
     unsigned long agoraMs = millis();
     uint32_t tempoAtivoSeg = (uint32_t)(agoraMs / 1000UL);
 
-    // Obter horário atual (na Etapa 36 será substituído por buffer estático sem String)
-    char carimboHora[12] = "--:--:--";
-    String horaNtp = obterHoraFormatada();
-    if (horaNtp.length() > 0) {
-        strlcpy(carimboHora, horaNtp.c_str(), sizeof(carimboHora));
-    }
+    // Obter carimbo compacto de data e hora em buffer estático (zero String na Heap)
+    char carimboHora[20];
+    obterCarimboDataHoraCompacto(carimboHora, sizeof(carimboHora));
 
     char linhaLog[192];
     snprintf(linhaLog,
