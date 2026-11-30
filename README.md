@@ -12,7 +12,7 @@ Este projeto foi desenvolvido como material didático para estudantes de tecnolo
 
 - **Sistemas Embarcados com Restrições Severas:** Otimização para microcontroladores compactos com 1MB de Flash e número reduzido de GPIOs (ESP-01S).
 - **IoT (Internet das Coisas):** Conectividade Wi-Fi com portal de configuração de fallback (AP/STA), cliente MQTT assíncrono para telemetria/comandos e sincronização de tempo via NTP.
-- **Automação Residencial Segura:** Acionamento de válvula solenoide com proteção térmica fracionada, auto-verificação anti-ruído elétrico no pino do relé e atualizações de firmware sem fio (OTA).
+- **Automação Residencial Segura:** Acionamento de válvula solenoide com proteção térmica fracionada, disjuntor térmico físico global de 11 min no pino do relé, auto-verificação anti-ruído elétrico, logs persistentes rotativos no LittleFS (`/logs`) e atualizações de firmware sem fio (OTA).
 
 ---
 
@@ -53,26 +53,27 @@ O firmware opera sob a filosofia de **Super Loop Não-Bloqueante** (ADR-005) em 
 
 ```mermaid
 flowchart TD
-    subgraph Inicialização ["setup() — Sequência Segura (ADR-007)"]
+    subgraph Inicialização ["setup() — Sequência Segura (ADR-007 / ADR-016)"]
         A["1. Relé em LOW (GPIO 0 seguro)"] --> B["2. Serial.begin(115200)"]
-        B --> C["3. Montar LittleFS (1MB Flash)"]
+        B --> C["3. Montar LittleFS + Registrador de Logs"]
         C --> D["4. Carregar /network.json e /irrigation.json"]
         D --> E["5. Wi-Fi (STA ou Fallback AP)"]
-        E --> F["6. NTP (Sincronização de Relógio)"]
-        F --> G["7. MQTT (Conexão Assíncrona)"]
-        G --> H["8. Servidor Web & OTA /update"]
-        H --> I["9. Autovigilância / Watchdog"]
+        E --> F["6. NTP Resiliente (Backoff 60s)"]
+        F --> G["7. MQTT + Hook de Log Remoto"]
+        G --> H["8. Servidor Web, /logs & OTA /update"]
+        H --> I["9. Autovigilância e Registro de Reset"]
     end
 
     subgraph SuperLoop ["loop() — Super Loop Não-Bloqueante"]
-        I --> J["Proteção Anti-Ruído no GPIO 0"]
-        J --> K["Atender Requisições Web (HTTP)"]
+        I --> J["Anti-Ruído + Corte Térmico Global (11 min)"]
+        J --> J2["Desacoplamento Físico do Relé (150ms)"]
+        J2 --> K["Atender HTTP e Streaming /api/logs"]
         K --> L["Auto-Recuperação Wi-Fi (a cada 20s)"]
-        L --> M["Atualizar NTP Client"]
+        L --> M["Atualizar NTP (Não-Bloqueante)"]
         M --> N["Processar Mensagens MQTT"]
         N --> O["Vigilância de Heap e Reset 24h"]
         O --> P{"A cada 1s"}
-        P -->|Sim| Q["Avaliar Agendamentos (Scheduler)"]
+        P -->|Sim| Q["Scheduler + Timeout Manual (10 min)"]
         P -->|Não| R{"A cada N seg"}
         Q --> R
         R -->|Sim| S["Publicar Telemetria MQTT"]

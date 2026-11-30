@@ -246,9 +246,9 @@ Cada etapa concluída recebe um commit isolado conforme o padrão do projeto.
 - [x] Compilar verificando margem de binário OTA (< 470 KB) e comitar a Etapa 37
 
 ## Etapa 38 — Documentação Geral e Guia de Mitigação Física (`README.md` e `Anotacoes.md`)
-- [ ] Atualizar `README.md` da raiz com arquitetura de logs e proteção térmica
-- [ ] Atualizar `Anotacoes.md` documentando o diagnóstico da queima da solenoide e checklist físico (contatos colados, Snubber RC e capacitores)
-- [ ] Validar compilação final e comitar a Etapa 38
+- [x] Atualizar `README.md` da raiz com arquitetura de logs e proteção térmica
+- [x] Atualizar `Anotacoes.md` documentando o diagnóstico da queima da solenoide e checklist físico (contatos colados, Snubber RC e capacitores)
+- [x] Validar compilação final e comitar a Etapa 38
 
 ---
 

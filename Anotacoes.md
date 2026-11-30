@@ -377,3 +377,23 @@ Durante testes de bancada no módulo relé integrado, observou-se que o acioname
   3. Testar a adição de capacitor eletrolítico de desacoplamento (220µF a 470µF) + cerâmico (100nF) soldado diretamente nos pinos VCC e GND do módulo ESP-01S.
   4. Analisar se o acionamento do transistor do relé afeta o nível lógico do pino GPIO 0 durante o chaveamento, provocando comportamento espúrio.
 
+---
+
+### 6.8. Pós-Mortem da Queima da Bobina Solenoide e Blindagem `v2.1-esp01s`
+
+Após a queima térmica da bobina da válvula solenoide em campo, a auditoria integrada de hardware e software identificou os vetores de falha e implementou as contramedidas do firmware `v2.1-esp01s` (ADR-016 e ADR-017):
+
+#### Vetores Corrigidos no Firmware (`v2.1-esp01s`):
+1. **Timeout Manual Desacoplado:** Em versões anteriores, se `/irrigation.json` estivesse ausente ou inválido no boot, `avaliarAgendamentos()` não era invocada e o limite manual de 10 minutos ficava inoperante. Agora o temporizador manual executa incondicionalmente no Super Loop e chamadas repetidas de `LIGAR` não reiniciam a contagem regressiva.
+2. **Disjuntor Térmico Físico Global (*Hard Cutoff*):** O módulo `agendador` monitora diretamente o tempo contínuo em que `GPIO 0` permanece em `HIGH`. Ao atingir **11 minutos ininterruptos**, corta o relé imediatamente e impõe **10 minutos obrigatórios de bloqueio térmico** contra qualquer novo comando manual ou sessão encavalada.
+3. **Eliminação de Bloqueio Síncrono no NTP:** Quando o roteador perdia acesso à internet WAN, `NTPClient::update()` travava o Super Loop por ~1000 ms a cada iteração. Agora há *backoff* não-bloqueante de 60 segundos em falhas e inibição de agendamentos automáticos antes do primeiro sync válido.
+4. **Desligamento Pré-Reboot e Log Persistente (`/logs`):** Toda rotina de reinicialização (`Watchdog`, `MQTT REBOOT` ou `POST /api/network`) força o desligamento físico prévio da válvula, e todos os eventos (incluindo código `rst_info` e `epc1` de crashes/WDT) ficam gravados em `/eventos.log` e `/eventos.old` (máx. 8 KB) acessíveis em `http://<IP>/logs` e em `<mqttPubTopic>/log`.
+
+#### Checklist Físico Obrigatório Antes de Energizar Nova Válvula Solenoide:
+> **Atenção:** Nenhum firmware consegue desligar uma solenoide se os contatos mecânicos do relé tiverem soldado fisicamente ou se o ESP-01S congelar em falha elétrica mantendo o *pull-up* de `GPIO 0` em `HIGH` num módulo *Active HIGH*.
+
+1. **Testar Contatos Colados no Relé:** Com a placa **totalmente desligada da tomada**, meça continuidade com multímetro entre os bornes `COM` e `NO` do relé. Se houver continuidade (curto), as lâminas internas soldaram por arco elétrico e o módulo relé **deve ser substituído**.
+2. **Instalar Supressor de Arco (*Snubber RC* ou Varistor MOV):** Para válvulas solenoides AC (127V/220V de máquina de lavar), conecte obrigatoriamente um filtro **Snubber RC** (resistor de 100 Ω / 1W em série com capacitor de 100 nF / 275VAC X2 ou 400V) ou um **Varistor MOV** (ex.: 14D271K para 127V ou 14D431K para 220V) em paralelo com os bornes da bobina ou entre `COM` e `NO` do relé. Isso extingue o arco voltaico que trava o ESP-01S e cola os contatos.
+3. **Desacoplamento Local de Alimentação:** Solde um capacitor eletrolítico de **470 µF (10V/16V)** em paralelo com um cerâmico de **100 nF** na alimentação da placa para absorver afundamentos de tensão (*brownout*) no chaveamento.
+
+
