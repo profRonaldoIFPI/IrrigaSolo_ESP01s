@@ -212,6 +212,44 @@ Cada etapa concluída recebe um commit isolado conforme o padrão do projeto.
 - [x] Atualizar diagramas e documentação de `/src` e `/include`
 - [x] Compilar com `pio run` e comitar a Etapa 32
 
+## Etapa 33 — Especificação e Arquitetura de Logs e Blindagem da Solenoide (`/doc` e `TASKS.md`)
+- [x] Planejar as Etapas 33 a 38 no quadro de tarefas `TASKS.md`
+- [x] Atualizar `doc/specification.md` (RF1.2, RF1.3, RF1.4, RF4.4, RF5.3, RF6.4, RF8, CA-10 e CA-11)
+- [x] Atualizar `doc/architecture.md` (ADR-008, ADR-016 para log rotativo e ADR-017 para blindagem térmica/NTP)
+- [x] Atualizar `doc/README.md` referenciando os novos requisitos e ADRs
+- [x] Comitar a Etapa 33
+
+## Etapa 34 — Módulo de Registro de Logs Persistente com Rotação (`registradorLog`)
+- [ ] Declarar constantes de log e limites térmicos em `include/pinosHardware.h`
+- [ ] Criar `include/registradorLog.h` e `src/registradorLog.cpp` (rotação de 4KB no LittleFS, rate-limit e streaming HTTP/MQTT)
+- [ ] Atualizar `include/README.md` e `src/README.md` documentando o módulo de logs
+- [ ] Validar compilação e comitar a Etapa 34
+
+## Etapa 35 — Blindagem Térmica Física do Relé e Correção do Controle Manual (`agendador` e `main`)
+- [ ] Desacoplar o temporizador manual de 10 min de `irrigacaoConfiguradaComSucesso` e impedir reset do timer com válvula já ligada
+- [ ] Implementar Watchdog Térmico Físico Global no GPIO 0 (teto de 11 min contínuos + 10 min de resfriamento obrigatório)
+- [ ] Implementar `desligarReleSeguranca()` e habilitação imediata de agendamentos em memória (`definirIrrigacaoConfigurada()`)
+- [ ] Integrar `inicializarRegistradorLog()` e supervisão contínua no `src/main.cpp` registrando eventos da válvula
+- [ ] Validar compilação e comitar a Etapa 35
+
+## Etapa 36 — Resiliência Não-Bloqueante do NTP, Autovigilância e MQTT (`relogioNtp`, `autovigilancia`, `clienteMqtt`, `redeWifi`)
+- [ ] Implementar backoff não-bloqueante de 60s em falhas do NTP e expor `relogioNtpSincronizado()` e carimbo de data/hora compacto
+- [ ] Capturar detalhes de `ESP.getResetInfoPtr()`, corrigir monitor de desconexão em `WIFI_AP_STA` e desligar relé antes de qualquer reboot em `src/autovigilancia.cpp`
+- [ ] Publicar logs em `<mqttPubTopic>/log`, bloquear `REBOOT` retido pós-conexão, validar duração e desligar relé no `REBOOT` MQTT em `src/clienteMqtt.cpp`
+- [ ] Registrar eventos de queda/restauração Wi-Fi em `src/redeWifi.cpp` com controle de frequência
+- [ ] Validar compilação e comitar a Etapa 36
+
+## Etapa 37 — Interface Web e Endpoints de Visualização/Limpeza de Logs (`servidorWeb` e `templates`)
+- [ ] Criar `include/templates/logs.html` e adicionar atalho de navegação em `include/templates/index.html`
+- [ ] Implementar rotas `GET /logs`, `GET /api/logs` (streaming LittleFS) e `POST /api/logs/clear` em `src/servidorWeb.cpp`, ativando agendamentos em runtime e protegendo relé no `POST /api/network`
+- [ ] Atualizar `include/templates/README.md`, `include/README.md` e `src/README.md`
+- [ ] Compilar verificando margem de binário OTA (< 470 KB) e comitar a Etapa 37
+
+## Etapa 38 — Documentação Geral e Guia de Mitigação Física (`README.md` e `Anotacoes.md`)
+- [ ] Atualizar `README.md` da raiz com arquitetura de logs e proteção térmica
+- [ ] Atualizar `Anotacoes.md` documentando o diagnóstico da queima da solenoide e checklist físico (contatos colados, Snubber RC e capacitores)
+- [ ] Validar compilação final e comitar a Etapa 38
+
 ---
 
 ## Backlog / Tarefas Futuras — Investigação de Hardware e Estabilidade Elétrica

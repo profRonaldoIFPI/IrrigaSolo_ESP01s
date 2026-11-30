@@ -117,10 +117,10 @@ No momento do boot, o pino GPIO 0 do ESP8266 é uma linha de *boot strapping* (d
 # ADR-008 - Telemetria e Logs
 
 ### Decisão
-Utilizar a porta Serial nativa do ESP8266 (`Serial.print` via pino TX/GPIO1 a 115200 bps) formatando a saída com níveis de severidade `[INFO]`, `[WARN]`, `[ERROR]`. Em caso de falha no parser JSON do LittleFS, registrar detalhadamente o nó que falhou.
+Utilizar a porta Serial nativa do ESP8266 (`Serial.print` via pino TX/GPIO1 a 115200 bps) formatando a saída com níveis de severidade `[INFO]`, `[WARN]`, `[ERROR]`, integrada ao módulo centralizado de logs persistentes (ADR-016). Em caso de falha no parser JSON do LittleFS, registrar detalhadamente o nó que falhou.
 
 ### Motivação
-Permitir depuração em bancada durante a gravação/desenvolvimento via conversor USB-TTL e diagnósticos rápidos de falhas em arquivos de configuração.
+Permitir depuração em bancada durante a gravação/desenvolvimento via conversor USB-TTL e, em conjunto com o ADR-016, preservar diagnósticos em campo quando a interface serial física não está conectada.
 
 ---
 
@@ -220,4 +220,33 @@ No microcontrolador ESP-01S montado diretamente sobre a placa de relé:
 2. A energização ou desenergização da bobina do relé demanda corrente súbita (~80mA) e a carga indutiva da válvula solenoide gera ruído eletromagnético transitório (*back-EMF / kickback indutivo*).
 3. Se a bobina for acionada no exato microsegundo em que o rádio Wi-Fi está respondendo ao pacote de rede, a concorrência de picos de corrente na fonte e a irradiação eletromagnética sobre a antena PCB podem provocar queda de tensão (*voltage sag*) ou corrupção de registradores no modem Wi-Fi, causando desconexão da rede ou travamento do ESP8266.
 4. O atraso não-bloqueante de 150ms assegura que a transação TCP/MQTT termine e o transmissor Wi-Fi volte ao estado ocioso antes que o choque elétrico do relé aconteça.
+
+---
+
+# ADR-016 - Mecanismo de Log Persistente com Rotação no LittleFS e Streaming Remoto
+
+## Decisão
+Implementar um módulo dedicado de registro de eventos (`registradorLog`) com quatro frentes integradas e baixo custo de memória:
+1. **Persistência Rotativa no LittleFS:** Os eventos discretos do sistema são gravados em modo *append* no arquivo `/eventos.log`. Ao atingir o limite de **4096 bytes (4 KB — equivalente a 1 bloco do LittleFS)**, o arquivo anterior `/eventos.old` é removido e `/eventos.log` é renomeado para `/eventos.old`, limitando o consumo máximo na Flash a 8 KB (dentro da partição de 64 KB).
+2. **Proteção contra Desgaste de Flash (*Rate Limiting*):** Apenas transições de estado e falhas discretas são persistidas (nunca telemetria periódica). Eventos sujeitos a rajadas (como disparos espúrios por EMI ou oscilações de rede) possuem janela mínima de gravação em Flash.
+3. **Streaming HTTP sem Alocação de Heap:** A rota `GET /api/logs` transmite o conteúdo de `/eventos.old` e `/eventos.log` diretamente da Flash para o socket TCP em pequenos blocos estáticos alimentando o Watchdog (`yield()`), evitando carregar o histórico na memória RAM. A rota `POST /api/logs/clear` permite limpar o histórico pela página `/logs`.
+4. **Espelhamento MQTT:** Eventos registrados são publicados de forma assíncrona no tópico `<mqttPubTopic>/log` quando o broker estiver conectado.
+
+## Motivação
+Em operação real no jardim, o ESP-01S permanece encaixado na placa de relé dentro de caixa elétrica sem conversor USB-Serial conectado. Em cenários de queima de solenoide, reinicializações por *Watchdog Timer* (`WDT Reset`), exceções de CPU (`rst_info`) ou quedas de energia, um log persistente na Flash sobrevive ao reinício e fornece a cronologia exata (com carimbo NTP, uptime e origem de cada acionamento) necessária para auditoria pós-falha, respeitando simultaneamente o teto de ~470 KB de binário para atualizações OTA.
+
+---
+
+# ADR-017 - Blindagem Térmica em Camada Física (Hard Cutoff), Resiliência NTP e Fail-Safe Pré-Reboot
+
+## Decisão
+Adotar quatro barreiras independentes de segurança de software para impedir retenção indevida da bobina da válvula solenoide:
+1. **Desacoplamento da Proteção Manual:** O temporizador de segurança de 10 minutos do acionamento manual (`RF1.4`) executa incondicionalmente no Super Loop, independentemente da existência ou validade do arquivo `/irrigation.json`, e chamadas repetidas de ativação (`LIGAR`) com a válvula já aberta não reiniciam a contagem regressiva. Salvar agendamentos via Web ou MQTT habilita imediatamente o motor automático em memória sem exigir reboot.
+2. **Watchdog Térmico Físico Global no Pino (`Hard Cutoff`):** O firmware monitora diretamente o tempo contínuo em que o pino físico `GPIO 0` permanece em `HIGH`. Caso alcance o teto absoluto de **11 minutos ininterruptos** (`TEMPO_MAX_BOBINA_CONTINUO_MS`), o sistema força `LOW` imediato, cancela overrides pendentes e ativa um **bloqueio obrigatório de resfriamento de 10 minutos** (`TEMPO_RESFRIAMENTO_OBRIGATORIO_MS`), impedindo que sessões agendadas consecutivas ou comandos externos reenergizem a bobina quente.
+3. **Resiliência Não-Bloqueante de NTP e Validação Inicial de Hora:** O módulo NTP só dispara consultas de rede quando conectado em modo STA e aplica *backoff* não-bloqueante de 60 segundos caso `forceUpdate()` falhe (evitando o bloqueio repetitivo de 1000 ms da biblioteca `NTPClient` quando o roteador está sem internet). Enquanto `isTimeSet()` for falso, agendamentos automáticos permanecem inibidos para não disparar em horários fictícios pós-queda de energia.
+4. **Desligamento Seguro Pré-Reboot e Proteção contra `REBOOT` Retido:** Qualquer rotina que invoque `ESP.restart()` ou reconfiguração bloqueante de Wi-Fi deve chamar previamente `desligarReleSeguranca()`. Adicionalmente, comandos MQTT `REBOOT`/`RESET` recebidos nos primeiros 2 segundos após a assinatura no broker são descartados como prováveis mensagens retidas (*retained*).
+
+## Motivação
+Eliminar falhas de modo comum no firmware onde a ausência de `/irrigation.json`, sessões agendadas coladas, perda de WAN no roteador (que congelava o Super Loop em timeouts síncronos do `NTPClient`) ou reinicializações com pino ativo poderiam manter a solenoide AC energizada até a ruptura térmica do enrolamento.
+
 
