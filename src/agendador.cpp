@@ -1,51 +1,75 @@
 /**
- * agendador.cpp — Implementação do Motor de Agendamento
+ * agendador.cpp — Implementação do Motor de Agendamento e Blindagem Física do Relé
  *
- * Lógica central do Super Loop de irrigação (ADR-005).
- *
- * Conceito de "janela de rega":
- *   Uma sessão com início "06:00" e duração 10 minutos cria uma
- *   janela de minutos [360, 370). Se o minuto atual do dia (obtido
- *   via obterMinutosDesdeMeiaNoite()) estiver dentro dessa janela,
- *   o relé correspondente é acionado. Caso contrário, é desligado.
- *
- * Canal Único:
- *   Controla apenas o Canal 1 de irrigação. As lógicas de conflito e
- *   simultaneidade foram removidas.
+ * Concentra a lógica de decisão temporal (ADR-005), fracionamento térmico de
+ * sessões longas (ADR-011), desacoplamento assíncrono de 150ms contra EMI (ADR-015),
+ * proteção anti-ruído no GPIO 0 (ADR-012) e disjuntor térmico físico global
+ * de última instância (ADR-017, RF6.4, CA-10).
  */
 
 #include "agendador.h"
 #include <Arduino.h>
 #include "relogioNtp.h"
+#include "registradorLog.h"
 
-// Variáveis locais para armazenar o horário da última irrigação real na RAM
-static char horarioUltimaIrrigacaoRAM[6] = "--:--";
+// ---------------------------------------------------------------------------
+// Estado interno do módulo (convenção camelCase em Português)
+// ---------------------------------------------------------------------------
 
-// Protótipos de funções auxiliares internas
-static void setarEstadoReleFisico(bool ligado);
+/** Horário "HH:MM" da última abertura real da válvula registrado em RAM */
+static char horarioUltimaIrrigacaoRam[6] = "--:--";
 
+/** Indica se /irrigation.json foi carregado ou salvo com sucesso (RF6.2, CA-05) */
+static bool irrigacaoConfigurada = false;
+
+/** Controle de transição automática e override manual (RF1.4, RF4.1) */
+static bool ultimoEstadoAgendado  = false;
+static bool overrideManualAtivo   = false;
+static bool estadoOverrideManual  = false;
+static unsigned long tempoInicioManualMs = 0;
+static char origemManualAtual[20] = "MANUAL";
+
+/** Desacoplamento assíncrono do chaveamento físico no GPIO 0 (ADR-015) */
+static bool acionamentoPendente = false;
+static bool estadoPendente      = false;
+static unsigned long tempoSolicitacaoAcionamentoMs = 0;
+
+/** Proteção anti-ruído elétrico e supervisão térmica física da bobina (ADR-012, ADR-017) */
+static uint32_t contadorDisparosEspurios = 0;
+static bool estadoAutorizadoAtual        = false;
+static bool releEstavaLigadoFisico       = false;
+static unsigned long inicioReleLigadoFisicoMs = 0;
+
+/** Bloqueio obrigatório de resfriamento após corte térmico global (RF6.4, CA-10) */
+static bool bloqueioTermicoAtivo = false;
+static unsigned long inicioBloqueioTermicoMs = 0;
+
+// Protótipo interno
+static void setarEstadoReleFisico(bool ligado, const char* origem);
 
 // ---------------------------------------------------------------------------
 // Funções auxiliares internas
 // ---------------------------------------------------------------------------
 
 /**
- * Converte uma string "HH:MM" para minutos desde meia-noite.
- * Ex: "06:30" → 390.
- *
- * @param horario String no formato "HH:MM" (5 caracteres).
- * @return Minutos desde meia-noite (0–1439), ou -1 se formato inválido.
+ * Converte uma string "HH:MM" para minutos desde meia-noite (0–1439).
+ * Retorna -1 caso o formato seja inválido.
  */
 static int converterHorarioParaMinutos(const char* horario) {
-    // Validar formato mínimo: "HH:MM" = 5 caracteres com ':' na posição 2
-    if (strlen(horario) < 5 || horario[2] != ':') {
+    if (horario == nullptr || strlen(horario) < 5 || horario[2] != ':') {
+        return -1;
+    }
+
+    if (horario[0] < '0' || horario[0] > '9' ||
+        horario[1] < '0' || horario[1] > '9' ||
+        horario[3] < '0' || horario[3] > '9' ||
+        horario[4] < '0' || horario[4] > '9') {
         return -1;
     }
 
     int horas   = (horario[0] - '0') * 10 + (horario[1] - '0');
     int minutos = (horario[3] - '0') * 10 + (horario[4] - '0');
 
-    // Validar limites
     if (horas < 0 || horas > 23 || minutos < 0 || minutos > 59) {
         return -1;
     }
@@ -55,14 +79,76 @@ static int converterHorarioParaMinutos(const char* horario) {
 
 /**
  * Retorna o pino GPIO correspondente ao canal informado.
- *
- * @param canal Número do canal (1 ou 2).
- * @return Pino GPIO, ou 0xFF se canal inválido.
  */
 static uint8_t obterPinoDoCanal(uint8_t canal) {
     switch (canal) {
-        case 1: return PINO_RELE_CANAL_1;
+        case 1:  return PINO_RELE_CANAL_1;
         default: return 0xFF;
+    }
+}
+
+/**
+ * Calcula a janela total expandida (esticada) para sessões > 10 minutos,
+ * acomodando os ciclos de 5 min ligado + 10 min desligado (RF1.1, ADR-011).
+ */
+static int obterDuracaoEsticada(int duracao) {
+    if (duracao <= 10) {
+        return duracao;
+    }
+    int quociente = duracao / 5;
+    int resto     = duracao % 5;
+    if (resto == 0) {
+        return (quociente - 1) * 15 + 5;
+    }
+    return quociente * 15 + resto;
+}
+
+/**
+ * Função centralizada que efetua a escrita elétrica no GPIO 0 e audita em log
+ * toda abertura e fechamento da válvula solenoide com cálculo de tempo ativo.
+ */
+static void setarEstadoReleFisico(bool ligado, const char* origem) {
+    // Barreira absoluta: jamais energizar a bobina durante resfriamento obrigatório (RF6.4)
+    if (ligado && bloqueioTermicoAtivo) {
+        ligado = false;
+    }
+
+    estadoAutorizadoAtual = ligado;
+    bool estadoAnterior = (digitalRead(PINO_RELE_CANAL_1) == ESTADO_RELE_LIGADO);
+
+    if (ligado != estadoAnterior) {
+        unsigned long agoraMs = millis();
+        digitalWrite(PINO_RELE_CANAL_1, ligado ? ESTADO_RELE_LIGADO : ESTADO_RELE_DESLIGADO);
+
+        if (!estadoAnterior && ligado) {
+            releEstavaLigadoFisico   = true;
+            inicioReleLigadoFisicoMs = agoraMs;
+
+            String horaCompleta = obterHoraFormatada();
+            if (horaCompleta.length() >= 5) {
+                strlcpy(horarioUltimaIrrigacaoRam, horaCompleta.c_str(), sizeof(horarioUltimaIrrigacaoRam));
+            }
+
+            char mensagemLog[112];
+            snprintf(mensagemLog,
+                     sizeof(mensagemLog),
+                     "Valvula LIGADA (origem: %s).",
+                     origem ? origem : "DESCONHECIDA");
+            registrarEventoLog(NIVEL_LOG_INFO, "RELE", mensagemLog);
+        } else if (estadoAnterior && !ligado) {
+            uint32_t segundosLigada = releEstavaLigadoFisico
+                                          ? (uint32_t)((agoraMs - inicioReleLigadoFisicoMs) / 1000UL)
+                                          : 0;
+            releEstavaLigadoFisico = false;
+
+            char mensagemLog[128];
+            snprintf(mensagemLog,
+                     sizeof(mensagemLog),
+                     "Valvula DESLIGADA (origem: %s, tempo ativa: %us).",
+                     origem ? origem : "DESCONHECIDA",
+                     segundosLigada);
+            registrarEventoLog(NIVEL_LOG_INFO, "RELE", mensagemLog);
+        }
     }
 }
 
@@ -70,185 +156,203 @@ static uint8_t obterPinoDoCanal(uint8_t canal) {
 // Implementações públicas
 // ---------------------------------------------------------------------------
 
-// Variáveis internas para controle de override manual, temporizadores e detecção de transições
-static bool ultimoEstadoAgendado = false;
-static bool manualOverrideActive = false;
-static bool manualOverrideState  = false;
-static unsigned long tempoInicioManualMs = 0; // Armazena timestamp de acionamento manual (RF1.4)
-
-// Variáveis para desacoplamento assíncrono do acionamento do relé (ADR-015)
-static bool acionamentoPendente = false;
-static bool estadoPendente = false;
-static unsigned long tempoSolicitacaoAcionamentoMs = 0;
-
-// Variáveis para auto-verificação e proteção contra disparos espúrios por ruído elétrico (RF6.3, ADR-012)
-static uint32_t disparosEspuriosCount = 0;
-static bool estadoAutorizadoAtual = false;
-
 void inicializarReles() {
-    // ADR-007: Esta é a primeira ação do setup().
-    // Configurar como OUTPUT e forçar LOW antes de qualquer outra
-    // inicialização, garantindo que flutuações de boot no GPIO 0 não acionem
-    // a válvula solenoide (CA-01).
-
+    // ADR-007 / CA-01: Primeira instrução executada no boot antes de Serial, LittleFS ou Wi-Fi.
     pinMode(PINO_RELE_CANAL_1, OUTPUT);
     digitalWrite(PINO_RELE_CANAL_1, ESTADO_RELE_DESLIGADO);
-    estadoAutorizadoAtual = false;
+
+    estadoAutorizadoAtual  = false;
+    releEstavaLigadoFisico = false;
+    bloqueioTermicoAtivo   = false;
+}
+
+void definirIrrigacaoConfigurada(bool configurada) {
+    irrigacaoConfigurada = configurada;
+}
+
+bool obterIrrigacaoConfigurada() {
+    return irrigacaoConfigurada;
+}
+
+bool obterEstadoBloqueioTermico() {
+    return bloqueioTermicoAtivo;
 }
 
 uint32_t obterContadorDisparosEspurios() {
-    return disparosEspuriosCount;
+    return contadorDisparosEspurios;
 }
 
 void verificarEProtegerEstadoReleFisico() {
-    // Se o pino físico estiver no estado ligado mas sem autorização do firmware (RF6.3, CA-08)
-    if (digitalRead(PINO_RELE_CANAL_1) == ESTADO_RELE_LIGADO && !estadoAutorizadoAtual) {
+    unsigned long agoraMs = millis();
+
+    // 1. Verificar término da janela obrigatória de resfriamento de 10 minutos (RF6.4, CA-10)
+    if (bloqueioTermicoAtivo && (agoraMs - inicioBloqueioTermicoMs >= TEMPO_RESFRIAMENTO_OBRIGATORIO_MS)) {
+        bloqueioTermicoAtivo = false;
+        registrarEventoLog(NIVEL_LOG_INFO,
+                           "SEGURANCA",
+                           "Resfriamento obrigatorio de 10 min concluido. Valvula liberada.");
+    }
+
+    bool pinoFisicoLigado = (digitalRead(PINO_RELE_CANAL_1) == ESTADO_RELE_LIGADO);
+
+    // 2. Proteção imediata contra disparos espúrios por EMI no GPIO 0 (RF6.3, CA-08)
+    if (pinoFisicoLigado && (!estadoAutorizadoAtual || bloqueioTermicoAtivo)) {
         digitalWrite(PINO_RELE_CANAL_1, ESTADO_RELE_DESLIGADO);
-        disparosEspuriosCount++;
-        Serial.print(F("[ERROR] Disparo espúrio por ruído elétrico detectado no GPIO 0! Válvula desligada imediatamente. Total de disparos espúrios: "));
-        Serial.println(disparosEspuriosCount);
-    }
-}
+        estadoAutorizadoAtual  = false;
+        releEstavaLigadoFisico = false;
+        contadorDisparosEspurios++;
 
-static int obterDuracaoEsticada(int duracao) {
-    if (duracao <= 10) {
-        return duracao;
+        char msgEspurio[128];
+        snprintf(msgEspurio,
+                 sizeof(msgEspurio),
+                 "Disparo espurio no GPIO 0 desligado imediatamente! Total: %u",
+                 contadorDisparosEspurios);
+        registrarEventoLog(NIVEL_LOG_ERRO, "ANTI_RUIDO", msgEspurio, true);
+        return;
     }
-    int q = duracao / 5;
-    int r = duracao % 5;
-    if (r == 0) {
-        return (q - 1) * 15 + 5;
+
+    // 3. Disjuntor Térmico Físico Global (Hard Cutoff em 11 min contínuos — RF6.4, ADR-017)
+    if (pinoFisicoLigado) {
+        if (!releEstavaLigadoFisico) {
+            releEstavaLigadoFisico   = true;
+            inicioReleLigadoFisicoMs = agoraMs;
+        } else if (agoraMs - inicioReleLigadoFisicoMs >= TEMPO_MAX_BOBINA_CONTINUO_MS) {
+            digitalWrite(PINO_RELE_CANAL_1, ESTADO_RELE_DESLIGADO);
+            estadoAutorizadoAtual  = false;
+            releEstavaLigadoFisico = false;
+            overrideManualAtivo    = false;
+            estadoOverrideManual   = false;
+            acionamentoPendente    = false;
+            bloqueioTermicoAtivo   = true;
+            inicioBloqueioTermicoMs = agoraMs;
+
+            registrarEventoLog(NIVEL_LOG_ERRO,
+                               "SEGURANCA",
+                               "CORTE TERMICO GLOBAL! Pino HIGH por 11 min continuos. Bloqueado por 10 min.");
+            return;
+        }
     } else {
-        return q * 15 + r;
+        releEstavaLigadoFisico = false;
     }
 }
 
-void avaliarAgendamentos(const ConfiguracaoIrrigacao& configIrrigacao, int minutoAtual) {
-    // Avaliar sessões do Canal 1
+void avaliarAgendamentos(const ConfiguracaoIrrigacao& configIrrigacao,
+                         int minutoAtual,
+                         bool relogioSincronizado) {
     bool canal1DeveEstarLigado = false;
-    for (uint8_t i = 0; i < MAX_SESSOES_POR_CANAL; i++) {
-        const SessaoIrrigacao& sessao = configIrrigacao.canal1[i];
-        if (!sessao.habilitada || sessao.duracao == 0) {
-            continue; // Sessão desabilitada ou sem duração — ignorar
-        }
 
-        int minutosInicio = converterHorarioParaMinutos(sessao.inicio);
-        if (minutosInicio < 0) {
-            continue; // Formato inválido — ignorar silenciosamente
-        }
-
-        int duracaoEsticada = obterDuracaoEsticada(sessao.duracao);
-        // Verificar se o minuto atual está dentro da janela [início, início+duraçãoEsticada)
-        if (minutoAtual >= minutosInicio && minutoAtual < (minutosInicio + duracaoEsticada)) {
-            // Se a duração da sessão for maior que 10 minutos, aplica o fracionamento (RF1.1)
-            if (sessao.duracao > 10) {
-                int minutoRelativo = minutoAtual - minutosInicio;
-                // Ciclos de 5 min LIGADO e 10 min DESLIGADO (período de 15 minutos)
-                canal1DeveEstarLigado = (minutoRelativo % 15) < 5;
-            } else {
-                canal1DeveEstarLigado = true;
+    // Agendamentos automáticos só operam com /irrigation.json válido (RF6.2)
+    // e após ao menos uma sincronização NTP válida (RF1.3, ADR-017).
+    if (irrigacaoConfigurada && relogioSincronizado && !bloqueioTermicoAtivo) {
+        for (uint8_t i = 0; i < MAX_SESSOES_POR_CANAL; i++) {
+            const SessaoIrrigacao& sessao = configIrrigacao.canal1[i];
+            if (!sessao.habilitada || sessao.duracao == 0) {
+                continue;
             }
-            break; // Basta uma sessão ativa para definir o estado do canal
+
+            int minutosInicio = converterHorarioParaMinutos(sessao.inicio);
+            if (minutosInicio < 0) {
+                continue;
+            }
+
+            int duracaoEsticada = obterDuracaoEsticada(sessao.duracao);
+            if (minutoAtual >= minutosInicio && minutoAtual < (minutosInicio + duracaoEsticada)) {
+                if (sessao.duracao > 10) {
+                    int minutoRelativo = minutoAtual - minutosInicio;
+                    canal1DeveEstarLigado = (minutoRelativo % 15) < 5;
+                } else {
+                    canal1DeveEstarLigado = true;
+                }
+                break;
+            }
         }
     }
 
-    // Se houve transição no estado agendado, o override manual expira (retorna ao automático)
+    // Transição de agendamento encerra eventual override manual anterior
     if (canal1DeveEstarLigado != ultimoEstadoAgendado) {
-        manualOverrideActive = false;
+        overrideManualAtivo  = false;
         ultimoEstadoAgendado = canal1DeveEstarLigado;
-        Serial.println(F("[INFO] Transição de agendamento detectada. Retornando ao modo automático."));
     }
 
-    // Limite de segurança manual de no máximo 10 minutos ligado (RF1.4)
-    if (manualOverrideActive && manualOverrideState) {
-        if (millis() - tempoInicioManualMs >= 600000UL) { // 10 minutos (600.000 ms)
-            manualOverrideState = false;
-            Serial.println(F("[WARN] Limite de segurança manual de 10 minutos atingido. Desligando a válvula solenoide."));
+    // Temporizador de segurança do acionamento manual (10 min — RF1.4, ADR-017).
+    // Executa INCONDICIONALMENTE mesmo sem /irrigation.json ou sem NTP!
+    if (overrideManualAtivo && estadoOverrideManual) {
+        if (millis() - tempoInicioManualMs >= DURACAO_MAX_MANUAL_MS) {
+            estadoOverrideManual = false;
+            acionamentoPendente  = false;
+            registrarEventoLog(NIVEL_LOG_AVISO,
+                               "SEGURANCA",
+                               "Limite manual de 10 minutos atingido. Desligando solenoide.");
+            setarEstadoReleFisico(false, "TIMEOUT_MANUAL_10M");
+            return;
         }
     }
 
-    // ADR-015: Se houver acionamento manual pendente aguardando a janela de desacoplamento,
-    // não permite que o agendador periódico sobrescreva o estado do relé antes do tempo.
+    // Respeita janela de desacoplamento assíncrono de 150ms (ADR-015)
     if (acionamentoPendente) {
         return;
     }
 
-    // Grava no pino físico o estado de override ou o agendado
-    bool estadoFinal = manualOverrideActive ? manualOverrideState : canal1DeveEstarLigado;
-    setarEstadoReleFisico(estadoFinal);
+    bool estadoFinal = overrideManualAtivo ? estadoOverrideManual : canal1DeveEstarLigado;
+    const char* origemEstado = overrideManualAtivo ? origemManualAtual : "AGENDADO";
+    setarEstadoReleFisico(estadoFinal, origemEstado);
 }
 
-void controleManual(uint8_t canal, bool estado) {
+void controleManual(uint8_t canal, bool estado, const char* origem) {
     uint8_t pino = obterPinoDoCanal(canal);
     if (pino == 0xFF) {
-        Serial.print(F("[ERROR] Canal inválido para controle manual: "));
-        Serial.println(canal);
+        registrarEventoLog(NIVEL_LOG_ERRO, "RELE", "Tentativa de controle manual em canal invalido.");
         return;
     }
 
-    // Ativar o override manual e registrar o estado desejado
-    manualOverrideActive = true;
-    manualOverrideState  = estado;
-
-    if (estado) {
-        tempoInicioManualMs = millis(); // Registra o início do temporizador de segurança
+    if (estado && bloqueioTermicoAtivo) {
+        registrarEventoLog(NIVEL_LOG_AVISO,
+                           "SEGURANCA",
+                           "Comando manual LIGAR recusado: bobina em resfriamento obrigatorio.");
+        return;
     }
 
-    // TODO: Investigar e solucionar travamento do ESP-01S ao ser acionado manualmente.
-    // O microcontrolador está congelando/reiniciando no momento em que a válvula é comandada manualmente.
-    // Hipóteses técnicas para pesquisa e diagnóstico posterior:
-    // 1) Brownout / Afundamento de Tensão: Pico de corrente no chaveamento da bobina do relé na linha 3.3V/5V.
-    // 2) Ruído Indutivo (EMI): Transiente eletromagnético da bobina/carga acoplando no pino GPIO 0.
-    // 3) Desacoplamento Físico: Necessidade de capacitor eletrolítico (100uF-470uF) + 100nF entre VCC e GND do ESP-01S.
-    // 4) Watchdog Timer (WDT): Verificar se há laço ou interrupção associada ao chaveamento.
+    // RF1.4 / ADR-017: Não reiniciar o cronômetro de 10 minutos caso a válvula já esteja aberta!
+    // Se ela já estava aberta fisicamente (ex: por agendamento), herda o instante real em que abriu.
+    bool valvulaJaAberta = (digitalRead(PINO_RELE_CANAL_1) == ESTADO_RELE_LIGADO) ||
+                           (overrideManualAtivo && estadoOverrideManual) ||
+                           (acionamentoPendente && estadoPendente);
 
-    // ADR-015: Desacoplamento assíncrono do acionamento físico do relé.
-    // Em vez de efetuar digitalWrite síncrono imediatamente dentro do callback MQTT/HTTP,
-    // registra a intenção e agenda o chaveamento físico para ocorrer no Super Loop
-    // após uma janela de proteção de 150ms.
-    acionamentoPendente = true;
-    estadoPendente = estado;
+    if (estado && !valvulaJaAberta) {
+        tempoInicioManualMs = millis();
+    } else if (estado && releEstavaLigadoFisico && !overrideManualAtivo) {
+        tempoInicioManualMs = inicioReleLigadoFisicoMs;
+    }
+
+    overrideManualAtivo  = true;
+    estadoOverrideManual = estado;
+    strlcpy(origemManualAtual, origem ? origem : "MANUAL", sizeof(origemManualAtual));
+
+    // ADR-015: Agenda chaveamento físico para 150ms após o término do tráfego TCP/MQTT
+    acionamentoPendente           = true;
+    estadoPendente                = estado;
     tempoSolicitacaoAcionamentoMs = millis();
-
-    Serial.print(F("[INFO] Override manual registrado — Canal "));
-    Serial.print(canal);
-    Serial.print(estado ? F(": LIGADO") : F(": DESLIGADO"));
-    Serial.print(F(" (chaveamento físico agendado em "));
-    Serial.print(ATRASO_DESACOPLAMENTO_RELE_MS);
-    Serial.println(F(" ms)"));
 }
 
 void processarAcionamentoRele() {
-    // ADR-015: Executa o chaveamento físico do relé após a expiração da janela de desacoplamento
-    if (acionamentoPendente && (millis() - tempoSolicitacaoAcionamentoMs >= ATRASO_DESACOPLAMENTO_RELE_MS)) {
+    if (acionamentoPendente &&
+        (millis() - tempoSolicitacaoAcionamentoMs >= ATRASO_DESACOPLAMENTO_RELE_MS)) {
         acionamentoPendente = false;
-        setarEstadoReleFisico(estadoPendente);
-        Serial.print(F("[INFO] Acionamento desacoplado do relé executado no pino físico GPIO 0: "));
-        Serial.println(estadoPendente ? F("LIGADO") : F("DESLIGADO"));
+        setarEstadoReleFisico(estadoPendente, origemManualAtual);
     }
 }
 
-/**
- * Função interna centralizada para acionamento físico do relé.
- * Detecta a transição de desligado para ligado e registra a hora no formato HH:MM (NTP).
- */
-static void setarEstadoReleFisico(bool ligado) {
-    estadoAutorizadoAtual = ligado;
-    bool estadoAnterior = (digitalRead(PINO_RELE_CANAL_1) == ESTADO_RELE_LIGADO);
-    
-    // Escrever no pino apenas se houver mudança de estado para evitar chaveamento redundante
-    if (ligado != estadoAnterior) {
-        digitalWrite(PINO_RELE_CANAL_1, ligado ? ESTADO_RELE_LIGADO : ESTADO_RELE_DESLIGADO);
-        
-        // Se a válvula acabou de ligar (transição de desligado para ligado)
-        if (!estadoAnterior && ligado) {
-            String horaCompleta = obterHoraFormatada(); // Retorna "HH:MM:SS"
-            if (horaCompleta.length() >= 5) {
-                strlcpy(horarioUltimaIrrigacaoRAM, horaCompleta.c_str(), 6);
-                Serial.print(F("[INFO] Válvula ligada. Horário registrado na RAM: "));
-                Serial.println(horarioUltimaIrrigacaoRAM);
-            }
-        }
+void desligarReleSeguranca(const char* motivo) {
+    overrideManualAtivo  = false;
+    estadoOverrideManual = false;
+    acionamentoPendente  = false;
+    estadoPendente       = false;
+
+    if (digitalRead(PINO_RELE_CANAL_1) == ESTADO_RELE_LIGADO || estadoAutorizadoAtual) {
+        setarEstadoReleFisico(false, motivo ? motivo : "SEGURANCA");
+    } else {
+        digitalWrite(PINO_RELE_CANAL_1, ESTADO_RELE_DESLIGADO);
+        estadoAutorizadoAtual = false;
     }
 }
 
@@ -257,17 +361,18 @@ bool obterEstadoRele(uint8_t canal) {
     if (pino == 0xFF) {
         return false;
     }
-    // ADR-015: Se houver comando manual pendente na janela de desacoplamento,
-    // retorna a intenção solicitada para imediata responsividade da UI/telemetria.
     if (acionamentoPendente) {
-        return estadoPendente;
+        return estadoPendente && !bloqueioTermicoAtivo;
     }
     return digitalRead(pino) == ESTADO_RELE_LIGADO;
 }
 
-void obterProximaIrrigacao(const ConfiguracaoIrrigacao &config, int minutoAtual, char *buffer, size_t maxLen) {
-    int menorDiff = 9999;
-    const SessaoIrrigacao* proxima = nullptr;
+void obterProximaIrrigacao(const ConfiguracaoIrrigacao& config,
+                           int minutoAtual,
+                           char* buffer,
+                           size_t maxLen) {
+    int menorDiferenca = 9999;
+    const SessaoIrrigacao* proximaSessao = nullptr;
 
     for (uint8_t i = 0; i < MAX_SESSOES_POR_CANAL; i++) {
         const SessaoIrrigacao& sessao = config.canal1[i];
@@ -276,34 +381,35 @@ void obterProximaIrrigacao(const ConfiguracaoIrrigacao &config, int minutoAtual,
         int minutosInicio = converterHorarioParaMinutos(sessao.inicio);
         if (minutosInicio < 0) continue;
 
-        int diff = minutosInicio - minutoAtual;
-        if (diff <= 0) {
-            // Se já passou ou coincide com o minuto atual, o próximo ciclo será amanhã (+1 dia em minutos)
-            diff += 1440;
+        int diferenca = minutosInicio - minutoAtual;
+        if (diferenca <= 0) {
+            diferenca += 1440;
         }
 
-        if (diff < menorDiff) {
-            menorDiff = diff;
-            proxima = &sessao;
+        if (diferenca < menorDiferenca) {
+            menorDiferenca = diferenca;
+            proximaSessao  = &sessao;
         }
     }
 
-    if (proxima != nullptr) {
-        strlcpy(buffer, proxima->inicio, maxLen);
+    if (proximaSessao != nullptr) {
+        strlcpy(buffer, proximaSessao->inicio, maxLen);
     } else {
         strlcpy(buffer, "--:--", maxLen);
     }
 }
 
-void obterUltimaIrrigacao(const ConfiguracaoIrrigacao &config, int minutoAtual, char *buffer, size_t maxLen) {
-    // Se o horário de última irrigação foi registrado na RAM, prioriza esse valor
-    if (strcmp(horarioUltimaIrrigacaoRAM, "--:--") != 0) {
-        strlcpy(buffer, horarioUltimaIrrigacaoRAM, maxLen);
+void obterUltimaIrrigacao(const ConfiguracaoIrrigacao& config,
+                          int minutoAtual,
+                          char* buffer,
+                          size_t maxLen) {
+    if (strcmp(horarioUltimaIrrigacaoRam, "--:--") != 0) {
+        strlcpy(buffer, horarioUltimaIrrigacaoRam, maxLen);
         return;
     }
 
-    int menorDiff = 9999;
-    const SessaoIrrigacao* ultima = nullptr;
+    int menorDiferenca = 9999;
+    const SessaoIrrigacao* ultimaSessao = nullptr;
 
     for (uint8_t i = 0; i < MAX_SESSOES_POR_CANAL; i++) {
         const SessaoIrrigacao& sessao = config.canal1[i];
@@ -312,20 +418,19 @@ void obterUltimaIrrigacao(const ConfiguracaoIrrigacao &config, int minutoAtual, 
         int minutosInicio = converterHorarioParaMinutos(sessao.inicio);
         if (minutosInicio < 0) continue;
 
-        int diff = minutoAtual - minutosInicio;
-        if (diff < 0) {
-            // Se o horário de início é maior que o atual, a última execução ocorreu ontem (+1 dia em minutos)
-            diff += 1440;
+        int diferenca = minutoAtual - minutosInicio;
+        if (diferenca < 0) {
+            diferenca += 1440;
         }
 
-        if (diff < menorDiff) {
-            menorDiff = diff;
-            ultima = &sessao;
+        if (diferenca < menorDiferenca) {
+            menorDiferenca = diferenca;
+            ultimaSessao   = &sessao;
         }
     }
 
-    if (ultima != nullptr) {
-        strlcpy(buffer, ultima->inicio, maxLen);
+    if (ultimaSessao != nullptr) {
+        strlcpy(buffer, ultimaSessao->inicio, maxLen);
     } else {
         strlcpy(buffer, "--:--", maxLen);
     }

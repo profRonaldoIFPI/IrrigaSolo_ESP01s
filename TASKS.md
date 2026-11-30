@@ -226,11 +226,11 @@ Cada etapa concluída recebe um commit isolado conforme o padrão do projeto.
 - [x] Validar compilação e comitar a Etapa 34
 
 ## Etapa 35 — Blindagem Térmica Física do Relé e Correção do Controle Manual (`agendador` e `main`)
-- [ ] Desacoplar o temporizador manual de 10 min de `irrigacaoConfiguradaComSucesso` e impedir reset do timer com válvula já ligada
-- [ ] Implementar Watchdog Térmico Físico Global no GPIO 0 (teto de 11 min contínuos + 10 min de resfriamento obrigatório)
-- [ ] Implementar `desligarReleSeguranca()` e habilitação imediata de agendamentos em memória (`definirIrrigacaoConfigurada()`)
-- [ ] Integrar `inicializarRegistradorLog()` e supervisão contínua no `src/main.cpp` registrando eventos da válvula
-- [ ] Validar compilação e comitar a Etapa 35
+- [x] Desacoplar o temporizador manual de 10 min de `irrigacaoConfiguradaComSucesso` e impedir reset do timer com válvula já ligada
+- [x] Implementar Watchdog Térmico Físico Global no GPIO 0 (teto de 11 min contínuos + 10 min de resfriamento obrigatório)
+- [x] Implementar `desligarReleSeguranca()` e habilitação imediata de agendamentos em memória (`definirIrrigacaoConfigurada()`)
+- [x] Integrar `inicializarRegistradorLog()` e supervisão contínua no `src/main.cpp` registrando eventos da válvula
+- [x] Validar compilação e comitar a Etapa 35
 
 ## Etapa 36 — Resiliência Não-Bloqueante do NTP, Autovigilância e MQTT (`relogioNtp`, `autovigilancia`, `clienteMqtt`, `redeWifi`)
 - [ ] Implementar backoff não-bloqueante de 60s em falhas do NTP e expor `relogioNtpSincronizado()` e carimbo de data/hora compacto

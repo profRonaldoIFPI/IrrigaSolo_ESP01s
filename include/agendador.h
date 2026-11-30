@@ -1,113 +1,115 @@
 #pragma once
 
 /**
- * agendador.h — Interface do Motor de Agendamento (Scheduler)
+ * agendador.h — Interface do Motor de Agendamento e Proteção Física do Relé
  *
  * Módulo central do firmware. Responsável por:
- *   - Inicializar os relés em estado seguro (ADR-007, CA-01)
- *   - Avaliar as sessões de irrigação via Super Loop polling (ADR-005)
- *   - Validar conflitos de horários entre canais (ADR-006, RF3)
- *   - Fornecer controle manual sem interferir na automação (RF4.1)
+ *   - Inicializar o relé em estado seguro (ADR-007, CA-01)
+ *   - Avaliar as sessões de irrigação via Super Loop polling (ADR-005, ADR-011)
+ *   - Executar incondicionalmente o limite manual de 10 minutos (RF1.4, ADR-017)
+ *   - Supervisionar fisicamente o pino GPIO 0 contra ruído elétrico (RF6.3, CA-08)
+ *     e contra retenção térmica acima de 11 minutos contínuos (RF6.4, CA-10, ADR-017)
+ *   - Garantir desligamento seguro antes de reinicializações (RF6.4, ADR-017)
  *
- * A lógica do agendador não acumula regas perdidas (RF1.3):
- * se o minuto de início já passou, o sistema simplesmente aguarda
- * o próximo horário programado.
- *
- * Requisitos atendidos: RF1.1, RF1.3, RF3.1, RF3.2, RF4.1,
- *                       CA-01, CA-02, CA-03, ADR-005, ADR-006, ADR-007.
+ * Idioma: Português
+ * Convenção: camelCase para funções e variáveis, PascalCase para structs.
  */
 
 #include "estruturas.h"
 
 /**
- * Configura os pinos GPIO dos relés como OUTPUT e os força para LOW.
- *
- * Esta DEVE ser a primeira função chamada no setup(), antes mesmo
- * de inicializar Serial, LittleFS ou Wi-Fi (ADR-007). Garante que
- * picos de flutuação durante o boot não acionem válvulas (CA-01).
+ * Configura o pino GPIO do relé como OUTPUT e o força imediatamente para LOW.
+ * Deve ser a primeira instrução de setup() (ADR-007, CA-01).
  */
 void inicializarReles();
 
 /**
- * Avalia todas as sessões de irrigação ativas e aciona/desliga o relé.
+ * Informa ao motor se a configuração de agendamentos (/irrigation.json) está válida.
+ * Pode ser atualizada em tempo de execução ao salvar horários via Web ou MQTT (CA-05).
  *
- * Para cada sessão habilitada, calcula se o minuto atual está dentro
- * da janela [início, início + duração). Se sim, liga o relé; se não,
- * desliga. Sessões desabilitadas são ignoradas (CA-02).
- *
- * Não acumula regas perdidas: se o boot ocorreu após o horário de
- * início, o sistema não compensa — apenas aguarda o próximo (RF1.3).
- *
- * @param configIrrigacao Configuração completa de irrigação.
- * @param minutoAtual     Minutos desde meia-noite (0–1439), obtido do NTP.
+ * @param configurada true para habilitar agendamentos automáticos, false para inibir (RF6.2).
  */
-void avaliarAgendamentos(const ConfiguracaoIrrigacao &configIrrigacao,
-                         int minutoAtual);
+void definirIrrigacaoConfigurada(bool configurada);
 
 /**
- * Aciona ou desliga manualmente um canal de irrigação.
+ * Retorna se o motor de agendamentos automáticos está habilitado com configuração válida.
+ */
+bool obterIrrigacaoConfigurada();
+
+/**
+ * Avalia sessões agendadas (quando habilitadas e com relógio sincronizado) e
+ * aplica o temporizador de segurança do controle manual a cada ciclo de 1s.
  *
- * Este controle é independente da programação automática (RF4.1).
- * O Scheduler continuará avaliando horários normalmente no próximo
- * ciclo do loop(), podendo sobrescrever o estado manual se houver
- * uma sessão ativa para aquele minuto.
+ * @param configIrrigacao     Configuração completa das 6 sessões de irrigação.
+ * @param minutoAtual         Minutos desde meia-noite (0–1439), obtido do NTP.
+ * @param relogioSincronizado true se o NTP já obteve ao menos uma leitura válida (RF1.3).
+ */
+void avaliarAgendamentos(const ConfiguracaoIrrigacao& configIrrigacao,
+                         int minutoAtual,
+                         bool relogioSincronizado = true);
+
+/**
+ * Solicita acionamento ou desligamento manual da válvula com desacoplamento de 150ms.
+ * Chamadas repetidas de ativação com a válvula já aberta não reiniciam o timer de 10 min (RF1.4).
  *
- * @param canal  Número do canal (1 ou 2).
+ * @param canal  Número do canal (1).
  * @param estado true para ligar, false para desligar.
+ * @param origem Identificador textual da origem para registro em log (ex: "MANUAL_WEB").
  */
-void controleManual(uint8_t canal, bool estado);
+void controleManual(uint8_t canal, bool estado, const char* origem = "MANUAL");
 
 /**
- * Processa acionamentos físicos pendentes com desacoplamento assíncrono (ADR-015).
- *
- * Deve ser chamada a cada iteração do Super Loop. Se houver um comando manual
- * pendente (recebido via MQTT ou HTTP), aguarda o término da janela de
- * desacoplamento (ATRASO_DESACOPLAMENTO_RELE_MS) antes de acionar fisicamente
- * o pino GPIO 0, protegendo o rádio Wi-Fi contra surtos indutivos e afundamentos de tensão.
+ * Processa acionamentos físicos pendentes com desacoplamento assíncrono de 150ms (ADR-015).
+ * Deve ser invocada a cada iteração do Super Loop.
  */
 void processarAcionamentoRele();
 
 /**
- * Retorna o estado atual (HIGH/LOW) de um relé.
- * Inline para eliminar overhead no polling do loop().
+ * Força o desligamento físico imediato da válvula e limpa estados pendentes.
+ * Obrigatório antes de qualquer ESP.restart() ou reconfiguração bloqueante (RF6.4, ADR-017).
  *
- * @param canal Número do canal (1 ou 2).
- * @return true se o relé está ligado (HIGH), false se desligado (LOW).
+ * @param motivo Rótulo do motivo de segurança para auditoria no log persistente.
+ */
+void desligarReleSeguranca(const char* motivo);
+
+/**
+ * Retorna o estado lógico/intencional atual do relé para UI e telemetria.
+ *
+ * @param canal Número do canal (1).
+ * @return true se ligado (ou com acionamento pendente), false se desligado.
  */
 bool obterEstadoRele(uint8_t canal);
 
 /**
- * Retorna o total de disparos espúrios detectados por ruído elétrico.
- *
- * @return Número acumulado de disparos não autorizados debelados.
+ * Retorna se a bobina encontra-se em bloqueio obrigatório de resfriamento térmico.
+ */
+bool obterEstadoBloqueioTermico();
+
+/**
+ * Retorna o total acumulado de disparos espúrios por ruído elétrico debelados.
  */
 uint32_t obterContadorDisparosEspurios();
 
 /**
- * Verifica o estado físico do pino do relé contra o estado autorizado.
- *
- * Se o pino físico estiver HIGH (ligado) sem autorização do agendador ou
- * override manual, desliga a válvula imediatamente (LOW), registra o evento
- * e incrementa o contador de disparos espúrios (RF6.3, CA-08).
+ * Inspeciona o pino físico GPIO 0 a cada ciclo do Super Loop:
+ *   1. Desliga instantaneamente em caso de ruído elétrico não autorizado (RF6.3, CA-08).
+ *   2. Atua como disjuntor térmico físico (Hard Cutoff) se o pino permanecer em HIGH
+ *      por 11 minutos contínuos, impondo 10 minutos de resfriamento (RF6.4, CA-10, ADR-017).
  */
 void verificarEProtegerEstadoReleFisico();
 
 /**
- * Obtém o horário de início da próxima irrigação programada.
- *
- * @param config Configuração completa de irrigação.
- * @param minutoAtual Minutos desde meia-noite (NTP).
- * @param buffer Buffer de saída para o horário "HH:MM".
- * @param maxLen Tamanho máximo do buffer de saída.
+ * Obtém o horário de início ("HH:MM") da próxima irrigação programada.
  */
-void obterProximaIrrigacao(const ConfiguracaoIrrigacao &config, int minutoAtual, char *buffer, size_t maxLen);
+void obterProximaIrrigacao(const ConfiguracaoIrrigacao& config,
+                           int minutoAtual,
+                           char* buffer,
+                           size_t maxLen);
 
 /**
- * Obtém o horário de início da última irrigação programada.
- *
- * @param config Configuração completa de irrigação.
- * @param minutoAtual Minutos desde meia-noite (NTP).
- * @param buffer Buffer de saída para o horário "HH:MM".
- * @param maxLen Tamanho máximo do buffer de saída.
+ * Obtém o horário de início ("HH:MM") da última irrigação realizada ou programada.
  */
-void obterUltimaIrrigacao(const ConfiguracaoIrrigacao &config, int minutoAtual, char *buffer, size_t maxLen);
+void obterUltimaIrrigacao(const ConfiguracaoIrrigacao& config,
+                          int minutoAtual,
+                          char* buffer,
+                          size_t maxLen);
