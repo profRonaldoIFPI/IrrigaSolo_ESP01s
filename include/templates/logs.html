@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+
+<head>
+    <!-- template:head -->
+    <title>IrrigaSolo - Logs de Eventos</title>
+    <style>
+        .log-box {
+            background: rgba(15, 23, 42, 0.85);
+            border: 1px solid var(--border-color);
+            border-radius: 10px;
+            padding: 14px;
+            max-height: 420px;
+            overflow-y: auto;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 0.8rem;
+            line-height: 1.45;
+            color: #e2e8f0;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+
+        .actions-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+            margin-bottom: 16px;
+        }
+
+        .btn-clear {
+            background-color: var(--danger) !important;
+        }
+
+        .btn-clear:hover {
+            background-color: var(--danger-hover) !important;
+            box-shadow: var(--glow-red) !important;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container">
+        <header>
+            <h1 id="titulo_logs">Logs do Sistema</h1>
+            <div class="subtitle" id="subtitulo_logs">Histórico persistente de eventos e segurança</div>
+        </header>
+
+        <div class="card" id="card_logs">
+            <h2>Eventos Registrados (Flash LittleFS)</h2>
+            <pre class="log-box" id="painel_logs">Carregando registros...</pre>
+        </div>
+
+        <div class="msg-feedback" id="msg_feedback"></div>
+
+        <div class="actions-row">
+            <button class="btn-submit" id="btn_atualizar_logs" onclick="carregarLogs()">🔄 Atualizar</button>
+            <button class="btn-submit btn-clear" id="btn_limpar_logs" onclick="limparLogs()">🗑️ Limpar Logs</button>
+        </div>
+
+        <a href="/" class="nav-back" id="link_voltar_painel">⬅ Voltar ao Painel</a>
+
+        <!-- template:footer -->
+    </div>
+
+    <script>
+        function exibirMensagem(texto, classeCss) {
+            var el = document.getElementById('msg_feedback');
+            el.style.display = 'block';
+            el.className = 'msg-feedback ' + classeCss;
+            el.innerText = texto;
+            setTimeout(function () { el.style.display = 'none'; }, 4000);
+        }
+
+        function carregarLogs() {
+            var painel = document.getElementById('painel_logs');
+            fetch('/api/logs', { cache: 'no-store' })
+                .then(function (r) { return r.text(); })
+                .then(function (texto) {
+                    painel.textContent = texto || 'Nenhum evento registrado.';
+                    painel.scrollTop = painel.scrollHeight;
+                })
+                .catch(function () {
+                    painel.textContent = 'Erro ao consultar /api/logs no dispositivo.';
+                });
+        }
+
+        function limparLogs() {
+            if (!confirm('Deseja apagar todo o histórico de logs armazenado na Flash?')) {
+                return;
+            }
+            fetch('/api/logs/clear', { method: 'POST' })
+                .then(function (r) {
+                    if (r.ok) {
+                        exibirMensagem('✅ Histórico limpo com sucesso.', 'msg-sucesso');
+                        carregarLogs();
+                    } else {
+                        exibirMensagem('❌ Falha ao limpar histórico.', 'msg-erro');
+                    }
+                })
+                .catch(function () {
+                    exibirMensagem('❌ Erro de comunicação com o dispositivo.', 'msg-erro');
+                });
+        }
+
+        window.onload = carregarLogs;
+    </script>
+</body>
+
+</html>

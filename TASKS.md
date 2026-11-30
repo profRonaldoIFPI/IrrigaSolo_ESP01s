@@ -240,10 +240,10 @@ Cada etapa concluída recebe um commit isolado conforme o padrão do projeto.
 - [x] Validar compilação e comitar a Etapa 36
 
 ## Etapa 37 — Interface Web e Endpoints de Visualização/Limpeza de Logs (`servidorWeb` e `templates`)
-- [ ] Criar `include/templates/logs.html` e adicionar atalho de navegação em `include/templates/index.html`
-- [ ] Implementar rotas `GET /logs`, `GET /api/logs` (streaming LittleFS) e `POST /api/logs/clear` em `src/servidorWeb.cpp`, ativando agendamentos em runtime e protegendo relé no `POST /api/network`
-- [ ] Atualizar `include/templates/README.md`, `include/README.md` e `src/README.md`
-- [ ] Compilar verificando margem de binário OTA (< 470 KB) e comitar a Etapa 37
+- [x] Criar `include/templates/logs.html` e adicionar atalho de navegação em `include/templates/index.html`
+- [x] Implementar rotas `GET /logs`, `GET /api/logs` (streaming LittleFS) e `POST /api/logs/clear` em `src/servidorWeb.cpp`, ativando agendamentos em runtime e protegendo relé no `POST /api/network`
+- [x] Atualizar `include/templates/README.md`, `include/README.md` e `src/README.md`
+- [x] Compilar verificando margem de binário OTA (< 470 KB) e comitar a Etapa 37
 
 ## Etapa 38 — Documentação Geral e Guia de Mitigação Física (`README.md` e `Anotacoes.md`)
 - [ ] Atualizar `README.md` da raiz com arquitetura de logs e proteção térmica

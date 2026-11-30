@@ -39,18 +39,22 @@ flowchart LR
     S --> M
 ```
 
-### Fluxo de Proteção Anti-Ruído Elétrico no GPIO 0
+### Fluxo de Proteção Anti-Ruído e Disjuntor Térmico Físico no GPIO 0 (ADR-012 e ADR-017)
+
+O diagrama abaixo ilustra como o Super Loop supervisiona fisicamente o pino `GPIO 0` em duas camadas independentes: debelando pulsos espúrios de interferência eletromagnética e cortando a alimentação caso a bobina permaneça energizada continuamente por 11 minutos.
 
 ```mermaid
 flowchart TD
     A["Super Loop (main.cpp)"] --> B["verificarEProtegerEstadoReleFisico()"]
     B --> C{"GPIO 0 está HIGH?"}
     C -- "Não" --> D["Continua execução normal"]
-    C -- "Sim" --> E{"Estado está Autorizado?<br>(Agendamento ou Manual)"}
-    E -- "Sim (Autorizado)" --> D
-    E -- "Não (Ruído/Espúrio)" --> F["digitalWrite(0, LOW) Imediato"]
-    F --> G["disparosEspuriosCount++"]
-    G --> H["Registro de Log ERROR na Serial"]
+    C -- "Sim" --> E{"Autorizado e fora de<br>Bloqueio Térmico?"}
+    E -- "Não (Ruído/Bloqueio)" --> F["digitalWrite(0, LOW) Imediato"]
+    F --> G["contadorDisparosEspurios++ e Log persistente"]
+    E -- "Sim" --> H{"Tempo contínuo HIGH<br>>= 11 minutos?"}
+    H -- "Não" --> D
+    H -- "Sim (Risco de Queima)" --> I["digitalWrite(0, LOW) + Bloqueio Térmico de 10 min"]
+    I --> J["Grava ERRO em /eventos.log e publica em MQTT"]
 ```
 
 ### Fluxo de Desacoplamento Assíncrono do Relé (ADR-015)

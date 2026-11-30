@@ -6,9 +6,10 @@ Este diretório centraliza toda a lógica de desenvolvimento Web da interface do
 
 | Arquivo/Pasta | Descrição |
 |---|---|
-| [index.html](index.html) | Dashboard principal com controle manual e telemetria em tempo real. |
-| [horarios.html](horarios.html) | Página de agendamento de horários e configuração de simultaneidade. |
-| [config.html](config.html) | Página de configurações de rede, NTP e formulário OTA. |
+| [index.html](index.html) | Dashboard principal com controle manual, alerta de bloqueio térmico e telemetria em tempo real. |
+| [horarios.html](horarios.html) | Página de agendamento das 6 sessões diárias de irrigação. |
+| [config.html](config.html) | Página de configurações de rede, NTP, MQTT e formulário OTA. |
+| [logs.html](logs.html) | Painel de consulta em tempo real e limpeza do histórico de logs persistentes (`/eventos.log`). |
 | [partials/](partials/) | Componentes compartilhados reutilizáveis (`head.html`, `footer.html`). |
 | [html2c.py](html2c.py) | Script de build em Python que processa a injeção dos partials e gera as saídas `.h`. |
 

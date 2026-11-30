@@ -411,6 +411,7 @@ const char index_html[] PROGMEM = R"rawliteral(
         <div class="nav-links">
             <a href="/horarios" class="nav-btn" id="link_horarios">📅 Agendamentos</a>
             <a href="/config" class="nav-btn" id="link_config">⚙️ Configurações</a>
+            <a href="/logs" class="nav-btn" id="link_logs" style="grid-column: 1 / -1;">📋 Logs de Eventos</a>
         </div>
 
                 <footer>IrrigaSolo v1.0 • @copyright Ronaldo Borges - 2026</footer>
@@ -449,9 +450,12 @@ const char index_html[] PROGMEM = R"rawliteral(
                         badgeMqtt.className = 'status-badge badge-disconnected';
                     }
 
-                    // Atualizar estado da Válvula (Canal 1)
+                    // Atualizar estado da Válvula (Canal 1) e alerta térmico
                     var statusC1 = document.getElementById('val_status_c1');
-                    if (dados.c1State) {
+                    if (dados.thermalLock) {
+                        statusC1.innerText = 'Em Resfriamento (Bloqueado)';
+                        statusC1.className = 'badge-disconnected';
+                    } else if (dados.c1State) {
                         statusC1.innerText = 'Ligado';
                         statusC1.className = 'status-on';
                     } else {
@@ -472,7 +476,9 @@ const char index_html[] PROGMEM = R"rawliteral(
                     if (resposta.ok) {
                         atualizarStatus();
                     } else {
-                        alert('Erro ao enviar comando.');
+                        resposta.json().then(function (d) {
+                            alert(d.error || 'Erro ao enviar comando.');
+                        }).catch(function () { alert('Erro ao enviar comando.'); });
                     }
                 })
                 .catch(function (erro) { console.error('Erro no controle manual:', erro); });
